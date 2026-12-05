@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 
 export const CANVAS = process.env.CANVAS_URL || "https://canvas.hull.ac.uk";
-const PAN = process.env.PANOPTO_URL || "https://uoh.cloud.panopto.eu";
+export const PAN = process.env.PANOPTO_URL || "https://uoh.cloud.panopto.eu";
 const LOCAL = process.env.LOCALAPPDATA || "";
 // Any Chromium browser works for sign-in; Brave is preferred, then Chrome, then Edge.
 const BRAVE = [
@@ -43,21 +43,28 @@ function launch(headless) {
 }
 
 // Walks Canvas/Panopto sign-in; Hull SSO reuses the Microsoft cookies in the profile, so no typing is needed.
-async function signInPanopto(c, ms) {
-  const p = await c.newPage();
-  try {
-    await p.goto(PAN + "/Panopto/Pages/Home.aspx");
-    const until = Date.now() + ms;
-    while (Date.now() < until) {
-      const u = p.url();
-      if (u.startsWith(PAN) && !/Login\.aspx/i.test(u)) return true;
-      if (/Login\.aspx/i.test(u)) await p.getByText("Sign in", { exact: true }).first().click({ timeout: 1500 }).catch(() => {});
-      else if (u.includes("login.microsoftonline.com"))
-        await p.locator('[data-test-id*="hull.ac.uk" i]').first().click({ timeout: 1500 }).catch(() => {});
-      await p.waitForTimeout(1500).catch(() => {});
-    }
-    return false;
-  } finally { await p.close().catch(() => {}); }
+// Brave restores last session's tabs (an old Canvas tab next to ours), so keep exactly one and drop late arrivals.
+async function soloTab(c) {
+  const page = c.pages()[0] ?? (await c.newPage());
+  const drop = (p) => { if (p !== page) p.close().catch(() => {}); };
+  c.pages().forEach(drop);
+  c.on("page", drop);
+  return page;
+}
+
+// Runs in the tab we are given, so signing in never opens a second one.
+async function signInPanopto(p, ms) {
+  await p.goto(PAN + "/Panopto/Pages/Home.aspx");
+  const until = Date.now() + ms;
+  while (Date.now() < until) {
+    const u = p.url();
+    if (u.startsWith(PAN) && !/Login\.aspx/i.test(u)) return true;
+    if (/Login\.aspx/i.test(u)) await p.getByText("Sign in", { exact: true }).first().click({ timeout: 1500 }).catch(() => {});
+    else if (u.includes("login.microsoftonline.com"))
+      await p.locator('[data-test-id*="hull.ac.uk" i]').first().click({ timeout: 1500 }).catch(() => {});
+    await p.waitForTimeout(1500).catch(() => {});
+  }
+  return false;
 }
 
 async function canvasSignedIn(c) {
@@ -66,11 +73,13 @@ async function canvasSignedIn(c) {
 }
 
 let reauthing = null; // one refresh at a time, shared by parallel calls
+let loggingIn = null; // two browsers on one profile would pop an extra window, so login and refresh never overlap
 function reauth() {
+  if (loggingIn) return loggingIn;
   return (reauthing ??= (async () => {
     const c = await launch(true);
     try {
-      const p = await c.newPage();
+      const p = await soloTab(c);
       await p.goto(CANVAS);
       const until = Date.now() + 60_000;
       while (Date.now() < until && !(p.url().startsWith(CANVAS) && (await canvasSignedIn(c)))) {
@@ -79,7 +88,7 @@ function reauth() {
         await p.waitForTimeout(1500).catch(() => {});
       }
       if (!(await canvasSignedIn(c))) throw new Error("Session expired and needs a password. Run the `login` tool.");
-      await signInPanopto(c, 60_000);
+      await signInPanopto(p, 60_000);
       writeFileSync(COOKIES, JSON.stringify(await c.cookies()));
     } finally { await c.close().catch(() => {}); reauthing = null; await resetApi(); }
   })());
@@ -129,17 +138,24 @@ export async function panopto(path, data, kind = "json") {
   return out;
 }
 
-export async function login() {
+export function login() {
+  return (loggingIn ??= (async () => {
+    await reauthing?.catch(() => {});
+    return interactiveLogin();
+  })().finally(() => { loggingIn = null; }));
+}
+
+async function interactiveLogin() {
   const c = await launch(false);
   try {
-    const page = c.pages()[0] ?? (await c.newPage());
+    const page = await soloTab(c);
     await page.goto(CANVAS);
     const until = Date.now() + 5 * 60_000;
     while (Date.now() < until) {
       if (page.url().startsWith(CANVAS)) {
         const name = await canvasSignedIn(c);
         if (name) {
-          const pan = await signInPanopto(c, 2 * 60_000);
+          const pan = await signInPanopto(page, 2 * 60_000);
           writeFileSync(COOKIES, JSON.stringify(await c.cookies()));
           await resetApi();
           return `Signed in to Canvas as ${name}. Panopto: ${pan ? "ok" : "NOT signed in, run login again"}.`;

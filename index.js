@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { canvas, download, login, panopto } from "./session.js";
+import { canvas, download, login, panopto, PAN } from "./session.js";
 
 // ---- output helpers: every byte here is tokens, so keep it terse -------------------------------
 const reply = (v) => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, (k, x) => (x == null || x === "" || x === false || (Array.isArray(x) && !x.length) ? undefined : x)) }] });
@@ -30,8 +30,8 @@ const slice = (text, offset = 0, max = 6000) => {
 };
 const LIM = { offset: z.number().default(0), max_chars: z.number().default(6000) };
 
-const server = new McpServer({ name: "hull", version: "2.0.0" });
-// Annotations let IDEs auto-approve the read-only tools and still prompt for the two that open a window or write files.
+const server = new McpServer({ name: "hull", version: "2.1.0" });
+// Annotations let IDEs auto-approve the read-only tools and still prompt for the ones that open a window or write files.
 const READ = { readOnlyHint: true, openWorldHint: true }, WRITES = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
 const tool = (name, description, inputSchema, fn, annotations = READ) =>
   server.registerTool(name, { description, inputSchema, annotations }, async (a) => {
@@ -45,7 +45,7 @@ const courseName = async (id) => (await canvas(`/courses/${id}`, { ttl: STATIC }
 const done = (s) => ["submitted", "graded", "pending_review"].includes(s);
 
 // ---- sign-in / overview ------------------------------------------------------------------------
-tool("login", "Open a Brave window to sign in to Hull Canvas + Panopto. Only needed the first time or if a tool says the session expired.", {}, login, WRITES);
+tool("login", "Open a browser window to sign in to Hull Canvas + Panopto. Only needed the first time or if a tool says the session expired.", {}, login, WRITES);
 
 tool("list_courses", "Active Canvas courses: id | name | term. Current terms only unless all=true.", { all: z.boolean().default(false) }, async ({ all }) =>
   lines((await courses()).filter((c) => all || !c.term?.end_at || new Date(c.term.end_at) > new Date()).map((c) => `${c.id} | ${c.name} | ${c.term?.name}`)));
@@ -82,8 +82,11 @@ tool(
     ),
 );
 
+// Course files answer on the course path; your own submitted files only on /files/:id.
+const fileInfo = (course, id) => canvas(`/courses/${course}/files/${id}`, { ttl: STATIC }).catch(() => canvas(`/files/${id}`, { ttl: STATIC }));
+const briefFileIds = (html) => [...new Set([...(html || "").matchAll(/\/courses\/\d+\/files\/(\d+)/g)].map((m) => m[1]))];
 const fileMeta = async (course, id) => {
-  const f = await canvas(`/courses/${course}/files/${id}`, { ttl: STATIC }).catch(() => null);
+  const f = await fileInfo(course, id).catch(() => null);
   return f && { id: f.id, name: f.display_name, type: f["content-type"], kb: Math.round(f.size / 1024) };
 };
 
@@ -98,7 +101,7 @@ tool(
       courseName(course_id),
     ]);
     const html = a.description || "";
-    const ids = [...new Set([...html.matchAll(/\/courses\/\d+\/files\/(\d+)/g)].map((m) => m[1]))];
+    const ids = briefFileIds(html);
     const links = [...new Map([...html.matchAll(/<a [^>]*href="(https?:\/\/[^"]+)"[^>]*>([\s\S]*?)<\/a>/gi)]
       .filter((m) => !/canvas\.hull\.ac\.uk\/(api\/v1\/)?courses\/\d+\/files/.test(m[1]))
       .map((m) => [m[1], { t: strip(m[2]).slice(0, 80), url: m[1] }])).values()].slice(0, 12);
@@ -108,7 +111,7 @@ tool(
       points: a.points_possible, submit_as: a.submission_types?.join(","), allowed_ext: a.allowed_extensions, attempts: a.allowed_attempts > 0 ? a.allowed_attempts : undefined,
       group_assignment: a.group_category_id ? true : undefined, peer_reviews: a.peer_reviews,
       status: s.workflow_state, attempt: s.attempt, submitted_at: s.submitted_at && day(s.submitted_at), late: s.late, missing: s.missing,
-      submitted_files: s.attachments?.map((f) => f.display_name), score: s.score, grade: s.grade,
+      submitted_files: s.attachments?.map((f) => `${f.id} ${f.display_name}`), score: s.score, grade: s.grade,
       feedback: s.submission_comments?.map((c) => `${c.author_name}: ${strip(c.comment)}`),
       rubric: a.rubric?.map((r) => ({
         criterion: r.description, max: r.points, detail: r.long_description && strip(r.long_description).slice(0, 300),
@@ -152,7 +155,37 @@ tool(
     ]);
     return lines([...ann.map((x) => ({ ...x, k: "ann" })), ...disc.filter((d) => !d.assignment_id).map((x) => ({ ...x, k: "disc" }))]
       .sort((a, b) => (b.posted_at || "").localeCompare(a.posted_at || "")).slice(0, limit)
-      .map((x) => `${x.k} | ${day(x.posted_at)} | ${x.title} | ${slice(strip(x.message), 0, 600)}`));
+      .map((x) => `${x.k} ${x.id} | ${day(x.posted_at)} | ${x.title} | ${slice(strip(x.message), 0, 600)}`));
+  },
+);
+
+tool(
+  "get_discussion",
+  "A discussion or announcement with all its replies (topic ids come from get_announcements).",
+  { course_id: z.number(), topic_id: z.number(), ...LIM },
+  async ({ course_id, topic_id, offset, max_chars }) => {
+    const base = `/courses/${course_id}/discussion_topics/${topic_id}`;
+    const [topic, thread] = await Promise.all([canvas(base), canvas(`${base}/view`)]);
+    const who = new Map((thread.participants || []).map((p) => [p.id, p.display_name]));
+    const walk = (list = [], depth = 0) => list.flatMap((e) => [
+      ...(e.deleted ? [] : [`${"  ".repeat(depth)}- ${who.get(e.user_id) || "?"} (${day(e.created_at)}): ${strip(e.message)}`]),
+      ...walk(e.replies, depth + 1),
+    ]);
+    return slice(`# ${topic.title}\n${strip(topic.message)}\n\nReplies:\n${lines(walk(thread.view))}`, offset, max_chars);
+  },
+);
+
+tool(
+  "get_messages",
+  "Canvas inbox (messages from lecturers and groups). Without conversation_id: recent threads. With it: that thread. Never marks anything as read.",
+  { conversation_id: z.number().optional(), limit: z.number().default(10), ...LIM },
+  async ({ conversation_id, limit, offset, max_chars }) => {
+    if (!conversation_id)
+      return lines((await canvas(`/conversations?per_page=${limit}`, { all: false })).map((c) =>
+        `${c.id} | ${day(c.last_message_at)} | ${c.workflow_state === "unread" ? "UNREAD " : ""}${c.context_name ? short(c.context_name) : "-"} | ${c.subject || "(no subject)"} | ${slice(strip(c.last_message), 0, 150)}`));
+    const c = await canvas(`/conversations/${conversation_id}?auto_mark_as_read=false`);
+    const who = new Map(c.participants.map((p) => [p.id, p.full_name || p.name]));
+    return slice(`# ${c.subject}\n${c.messages.map((m) => `- ${who.get(m.author_id) || "?"} (${day(m.created_at)}): ${m.body}`).join("\n")}`, offset, max_chars);
   },
 );
 
@@ -175,13 +208,28 @@ tool(
   },
 );
 
+tool(
+  "search_materials",
+  "Find slides, pages, links and tasks by title across all current courses (or one). Returns course_id plus the id to open.",
+  { query: z.string().min(2), course_id: z.number().optional() },
+  async ({ query, course_id }) => {
+    const q = query.toLowerCase();
+    const ids = course_id ? [course_id] : (await courses()).filter((c) => !c.term?.end_at || new Date(c.term.end_at) > new Date()).map((c) => c.id);
+    const hits = (await Promise.all(ids.map(async (id) =>
+      (await canvas(`/courses/${id}/modules?include[]=items&per_page=50`, { ttl: STATIC }).catch(() => []))
+        .flatMap((m) => (m.items || []).filter((i) => i.type !== "SubHeader" && i.title.toLowerCase().includes(q))
+          .map((i) => `${id} | ${i.type.toLowerCase()} ${i.page_url || i.content_id || i.external_url} | ${i.title} | ${m.name.trim()}`))))).flat();
+    return lines(hits.length > 40 ? [...hits.slice(0, 40), `…+${hits.length - 40} more: narrow the query`] : hits);
+  },
+);
+
 const texts = new Map(); // file id -> extracted text
 tool(
   "read_file",
-  "Read a Canvas file's text (PDF, Word, code or plain text): assignment briefs, lecture slides, starter code. File ids come from get_assignment or course_materials. Long files come back in slices.",
+  "Read a Canvas file's text (PDF, Word, code or plain text): briefs, slides, starter code, or your own submitted work. File ids come from get_assignment or course_materials. Long files come back in slices.",
   { course_id: z.number(), file_id: z.number(), ...LIM },
   async ({ course_id, file_id, offset, max_chars }) => {
-    const f = await canvas(`/courses/${course_id}/files/${file_id}`, { ttl: STATIC });
+    const f = await fileInfo(course_id, file_id);
     if (!texts.has(file_id)) {
       const type = f["content-type"] || "", name = f.display_name.toLowerCase();
       const buf = await download(f.url);
@@ -202,27 +250,44 @@ const run = promisify(execFile);
 const ZIP = process.platform === "linux"
   ? { bin: "unzip", list: (p) => ["-Z1", p], extract: (p, d, keep) => [keep ? "-n" : "-o", p, "-d", d] }
   : { bin: process.platform === "win32" ? join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe") : "tar", list: (p) => ["-tf", p], extract: (p, d, keep) => [keep ? "-xkf" : "-xf", p, "-C", d] };
+const DOWNLOADS = join(homedir(), "Downloads", "Hull");
+const safeName = (n) => n.replace(/[\\/:*?"<>|]/g, "_").replace(/^\.+/, "_");
+async function saveFile(course_id, file_id, dest_dir, extract, overwrite) {
+  const f = await fileInfo(course_id, file_id);
+  const path = join(dest_dir, safeName(f.display_name));
+  if (existsSync(path) && !overwrite) throw new Error(`${path} already exists. Pass overwrite=true to replace it.`);
+  mkdirSync(dest_dir, { recursive: true });
+  writeFileSync(path, await download(f.url));
+  let out = `Saved ${path} (${Math.round(f.size / 1024)} KB)`;
+  if (extract && /\.zip$/i.test(path)) {
+    const names = (await run(ZIP.bin, ZIP.list(path))).stdout.trim().split(/\r?\n/);
+    await run(ZIP.bin, ZIP.extract(path, dest_dir, !overwrite)); // keep = don't touch files that already exist
+    out += `\nExtracted ${names.length} entries into ${dest_dir}${overwrite ? "" : " (existing files kept)"}:\n${names.slice(0, 30).join("\n")}${names.length > 30 ? `\n…+${names.length - 30} more` : ""}`;
+  }
+  return out;
+}
+const SAVE = { extract: z.boolean().default(false).describe("Also unpack zips"), overwrite: z.boolean().default(false) };
+
 tool(
   "download_file",
-  "Save a Canvas file to disk (zips, starter code, test files, datasets, PDFs). Find file ids with course_materials or get_assignment. extract=true also unpacks a zip into dest_dir. Never overwrites existing files unless overwrite=true.",
-  {
-    course_id: z.number(), file_id: z.number(),
-    dest_dir: z.string().default(join(homedir(), "Downloads", "Hull")).describe("Folder to save into (created if missing)"),
-    extract: z.boolean().default(false), overwrite: z.boolean().default(false),
-  },
-  async ({ course_id, file_id, dest_dir, extract, overwrite }) => {
-    const f = await canvas(`/courses/${course_id}/files/${file_id}`, { ttl: STATIC });
-    const path = join(dest_dir, f.display_name.replace(/[\\/:*?"<>|]/g, "_"));
-    if (existsSync(path) && !overwrite) throw new Error(`${path} already exists. Pass overwrite=true to replace it.`);
-    mkdirSync(dest_dir, { recursive: true });
-    writeFileSync(path, await download(f.url));
-    let out = `Saved ${path} (${Math.round(f.size / 1024)} KB)`;
-    if (extract) {
-      const names = (await run(ZIP.bin, ZIP.list(path))).stdout.trim().split(/\r?\n/);
-      await run(ZIP.bin, ZIP.extract(path, dest_dir, !overwrite)); // keep = don't touch files that already exist
-      out += `\nExtracted ${names.length} entries into ${dest_dir}${overwrite ? "" : " (existing files kept)"}:\n${names.slice(0, 30).join("\n")}${names.length > 30 ? `\n…+${names.length - 30} more` : ""}`;
-    }
-    return out;
+  "Save a Canvas file to disk (zips, starter code, test files, datasets, PDFs). Find file ids with course_materials or get_assignment. Never overwrites existing files unless overwrite=true.",
+  { course_id: z.number(), file_id: z.number(), dest_dir: z.string().default(DOWNLOADS).describe("Folder to save into (created if missing)"), ...SAVE },
+  ({ course_id, file_id, dest_dir, extract, overwrite }) => saveFile(course_id, file_id, dest_dir, extract, overwrite),
+  WRITES,
+);
+
+tool(
+  "download_assignment_files",
+  "Save every file linked in an assignment brief into one folder, in one call (to start working on it).",
+  { course_id: z.number(), assignment_id: z.number(), dest_dir: z.string().optional().describe("Default: Downloads/Hull/<assignment name>"), ...SAVE },
+  async ({ course_id, assignment_id, dest_dir, extract, overwrite }) => {
+    const a = await canvas(`/courses/${course_id}/assignments/${assignment_id}`);
+    const ids = briefFileIds(a.description);
+    if (!ids.length) return "The brief links no Canvas files. Check course_materials or search_materials.";
+    const dir = dest_dir || join(DOWNLOADS, safeName(a.name));
+    const out = [];
+    for (const id of ids) out.push(await saveFile(course_id, id, dir, extract, overwrite).catch((e) => `file ${id}: ${e.message}`));
+    return out.join("\n");
   },
   WRITES,
 );
@@ -269,16 +334,19 @@ tool(
     lines((await sessions({ folderID: await folderFor(course_id), maxResults: limit })).Results.map((s) => `${msDate(s.StartTime)} | ${s.DeliveryID} | ${s.SessionName} | ${Math.round(s.Duration / 60)}m | ${(s.KeyPoints || []).join("; ")}`)),
 );
 
-const summaries = new Map();
-async function summary(id, detail) {
-  if (!summaries.has(id)) {
+const deliveries = new Map();
+async function delivery(id) {
+  if (!deliveries.has(id)) {
     const d = (await panopto("/Panopto/Pages/Viewer/DeliveryInfo.aspx", {
       deliveryId: id, invocationId: "", isLiveNotes: "false", refreshAuthCookie: "true", isActiveBroadcast: "false", isEditing: "false", isKollectiveAgentInstalled: "false", isEmbed: "false", responseType: "json",
     }, "form")).Delivery;
     if (!d) throw new Error("Recording not found or no access.");
-    summaries.set(id, d);
+    deliveries.set(id, d);
   }
-  const d = summaries.get(id), kp = [].concat(d.AIKeyPoints || []).map((k) => k.Title || k.title || k);
+  return deliveries.get(id);
+}
+async function summary(id, detail) {
+  const d = await delivery(id), kp = [].concat(d.AIKeyPoints || []).map((k) => k.Title || k.title || k);
   return `# ${d.SessionName}\nKey points: ${kp.join("; ") || "-"}\n${d.AISummary || "(no AI summary generated)"}${detail === "full" && d.AIChapters ? "\nChapters: " + JSON.stringify(d.AIChapters) : ""}`;
 }
 const DETAIL = z.enum(["brief", "full"]).default("brief").describe("full adds chapter list");
@@ -291,6 +359,50 @@ tool(
   { course_id: z.number(), count: z.number().default(3), detail: DETAIL },
   async ({ course_id, count, detail }) =>
     (await Promise.all((await sessions({ folderID: await folderFor(course_id), maxResults: count })).Results.map(async (s) => `${msDate(s.StartTime)} ${await summary(s.DeliveryID, detail)}`))).join("\n\n"),
+);
+
+tool(
+  "search_lectures",
+  "Search all lecture recordings (or one course) for a topic: date | recording_id | title | course folder | headings. Then use get_transcript with the same query to find the moment.",
+  { query: z.string().min(2), course_id: z.number().optional(), limit: z.number().default(8) },
+  async ({ query, course_id, limit }) =>
+    lines((await sessions({ query, maxResults: limit, includeArchived: true, folderID: course_id ? await folderFor(course_id) : null })).Results
+      .map((s) => `${msDate(s.StartTime)} | ${s.DeliveryID} | ${strip(s.SessionName)} | ${s.FolderName} | ${strip((s.KeyPoints || []).join("; "))}`)), // matches come wrapped in <span> highlights
+);
+
+// SRT captions -> one "[mm:ss] text" line per ~45 s, which costs far fewer tokens than raw subtitles.
+function paragraphs(srt) {
+  const out = [];
+  for (const block of srt.split(/\r?\n\r?\n/)) {
+    const [, time, ...text] = block.trim().split(/\r?\n/);
+    const m = /^(\d+):(\d+):(\d+)/.exec(time || "");
+    if (!m) continue;
+    const at = +m[1] * 3600 + +m[2] * 60 + +m[3], words = text.join(" ").replace(/\[Auto-generated transcript[^\]]*\]/, "").trim();
+    if (!out.length || at - out.at(-1).at >= 45) out.push({ at, words });
+    else out.at(-1).words += " " + words;
+  }
+  return out.map((p) => `[${Math.floor(p.at / 60)}:${String(p.at % 60).padStart(2, "0")}] ${p.words}`);
+}
+
+const transcripts = new Map();
+tool(
+  "get_transcript",
+  "A lecture's timestamped transcript. Pass `query` to get only the passages mentioning it (much cheaper than the whole lecture).",
+  { recording_id: z.string(), query: z.string().optional(), ...LIM },
+  async ({ recording_id, query, offset, max_chars }) => {
+    if (!transcripts.has(recording_id)) {
+      const d = await delivery(recording_id);
+      const language = d.AvailableCaptions?.[0]?.Language;
+      if (language == null) return "This recording has no captions.";
+      const srt = (await download(`${PAN}/Panopto/Pages/Transcription/GenerateSRT.ashx?id=${encodeURIComponent(recording_id)}&language=${language}`)).toString("utf8");
+      const p = paragraphs(srt);
+      if (!p.length) throw new Error("Panopto returned no transcript.");
+      transcripts.set(recording_id, p);
+    }
+    const all = transcripts.get(recording_id);
+    const picked = query ? all.filter((p) => p.toLowerCase().includes(query.toLowerCase())) : all;
+    return picked.length ? slice(picked.join("\n"), offset, max_chars) : `"${query}" is not said in this lecture.`;
+  },
 );
 
 await server.connect(new StdioServerTransport());

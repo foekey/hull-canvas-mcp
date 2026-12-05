@@ -1,164 +1,149 @@
 # hull-canvas-mcp
 
-An [MCP](https://modelcontextprotocol.io) server for **University of Hull Canvas + Panopto**, built for getting assignments done: what's due, the full brief, rubric, linked files, feedback, lecture slides and Panopto's AI lecture summaries. Output is compact on purpose, so it costs few tokens.
+Let **Claude** or **Codex** work with your **University of Hull Canvas and Panopto**: see what's due, read the full brief and rubric, pull the files, search lectures, and catch up from AI summaries and transcripts. Replies are compact, so it costs few tokens.
 
-> Unofficial, not affiliated with the University of Hull. It acts as **you**, using your own sign-in, and only reads what you can already see. Follow your university's rules on AI use and academic integrity.
+> Unofficial, not affiliated with the University of Hull. It acts as **you** and only sees what you can already see. Follow the university's rules on AI use and academic integrity.
 
-## Tools
+## Quick start
 
-| Tool | What it does |
-|---|---|
-| `whats_due` | **Start here.** Every unsubmitted assignment/quiz/discussion across all courses, soonest first. One request, ~120 tokens. |
-| `list_courses` | Active courses (id, name, term). |
-| `get_assignments` | Compact list for one course. |
-| `get_assignment` | The full brief: instructions, linked files and links, rubric, submission state, feedback. |
-| `get_grades` | Marks, teacher feedback and grade weighting. |
-| `get_announcements` | Announcements and discussion posts. |
-| `course_materials` | Module outline: slides, readings, pages, with ids. |
-| `read_file` | Text of a PDF, Word, code or text file (long files come in slices). |
-| `read_page` | A course page, plus the files it links to. |
-| `download_file` | Save a Canvas file to disk; `extract: true` unpacks zips. Never overwrites unless asked. |
-| `list_recordings` | Panopto lecture recordings for a course. |
-| `get_summary` / `get_course_summaries` | Panopto AI summary and key points for one lecture / the latest N. |
-| `login` | Opens a browser window to sign in (first run, or if the session expires). |
-
-Read-only tools are annotated `readOnlyHint`, so IDEs can auto-approve them; `login` and `download_file` still prompt.
-
-## Install
-
-Needs **Node 18+** and a Chromium browser (Brave, Chrome or Edge) for the one-off sign-in.
-
-**1. Add it to your client** (pick yours below).
-**2. Ask it to run `login`** and sign in with your Hull Microsoft account in the window that opens. That window uses its own profile, so it never touches your everyday browser. Your session is saved for up to 14 days; after that tools refresh it silently, or ask you to `login` again.
+You need [Node.js 18+](https://nodejs.org) and Brave, Chrome or Edge.
 
 ### Claude Code
 
+macOS / Linux:
+
 ```sh
-claude mcp add hull -- npx -y https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main
+claude mcp add hull --scope user -- npx -y https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main
 ```
 
-### Claude Desktop, Cursor, Windsurf, Cline, Gemini CLI, JetBrains AI Assistant
+Windows:
 
-Add to the client's MCP JSON (`claude_desktop_config.json`, `~/.cursor/mcp.json`, `~/.codeium/windsurf/mcp_config.json`, the Cline MCP settings, `~/.gemini/settings.json`, or Settings > Tools > AI Assistant > Model Context Protocol):
-
-```json
-{
-  "mcpServers": {
-    "hull": { "command": "npx", "args": ["-y", "https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main"] }
-  }
-}
+```powershell
+claude mcp add hull --scope user -- cmd /c npx -y https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main
 ```
 
-On Windows, if a client can't launch `npx` directly, use `"command": "cmd", "args": ["/c", "npx", "-y", "https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main"]`.
+### Claude Desktop
 
-### Google Antigravity (IDE, CLI and 2.0)
-
-They all share one file, `~/.gemini/config/mcp_config.json` (Windows: `C:\Users\<you>\.gemini\config\mcp_config.json`); a project can add its own at `.agents/mcp_config.json`. In the IDE: agent panel **...** > **MCP Servers** > **Manage MCP Servers** > **View raw config**.
+**Settings > Developer > Edit Config**, add this, then quit Claude fully (tray icon too) and reopen:
 
 ```json
 {
   "mcpServers": {
     "hull": {
       "command": "npx",
-      "args": ["-y", "https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main"],
-      "timeoutSeconds": 600
+      "args": ["-y", "https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main"]
     }
   }
 }
 ```
 
-On Windows use `"command": "npx.cmd"`. Keep `timeoutSeconds`: Antigravity's default of 180 s per tool call can cut off `login` while you are still signing in.
+On Windows, if it doesn't start, use `"command": "cmd"` and `"args": ["/c", "npx", "-y", "https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main"]`.
 
-### OpenCode
+### Codex (CLI, IDE extension and app)
 
-`opencode.json` in your project, or the global `~/.config/opencode/opencode.json`. OpenCode uses its own shape (`mcp`, with the command as one array):
-
-```json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "hull": {
-      "type": "local",
-      "command": ["npx", "-y", "https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main"],
-      "enabled": true,
-      "timeout": 60000
-    }
-  }
-}
-```
-
-Keep `timeout`: the default of 5 s for fetching tools is shorter than a first-run `npx` download. On Windows, if it can't launch `npx`, use `["cmd", "/c", "npx", "-y", "..."]`. Newer OpenCode releases (V2 docs) nest servers under `mcp.servers` and use `disabled` instead of `enabled`; check their docs if the block above is rejected.
-
-### VS Code (GitHub Copilot)
-
-`.vscode/mcp.json`, or run **MCP: Add Server**:
-
-```json
-{
-  "servers": {
-    "hull": { "type": "stdio", "command": "npx", "args": ["-y", "https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main"] }
-  }
-}
-```
-
-### Zed
-
-`settings.json`:
-
-```json
-{
-  "context_servers": {
-    "hull": { "command": { "path": "npx", "args": ["-y", "https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main"] } }
-  }
-}
-```
-
-### Codex CLI
-
-`~/.codex/config.toml`:
+They share `~/.codex/config.toml` (Windows: `C:\Users\<you>\.codex\config.toml`):
 
 ```toml
 [mcp_servers.hull]
 command = "npx"
 args = ["-y", "https://codeload.github.com/foekey/hull-canvas-mcp/tar.gz/refs/heads/main"]
+startup_timeout_sec = 120   # the first run downloads the server
+tool_timeout_sec = 600      # `login` waits while you sign in
 ```
 
-### From a local clone
+On Windows use `command = "cmd"` and put `"/c", "npx",` at the start of `args`.
 
-```sh
-git clone https://github.com/foekey/hull-canvas-mcp && cd hull-canvas-mcp && npm install
-```
+### Other clients
 
-then point any client at `node /full/path/to/hull-canvas-mcp/index.js`.
+Cursor, VS Code, Antigravity, OpenCode, Windsurf, Zed, Gemini CLI, Cline and JetBrains: see **[docs/OTHER-CLIENTS.md](docs/OTHER-CLIENTS.md)**.
 
-## Configuration (environment variables, all optional)
+## Sign in (once)
+
+Ask: **"log in to hull"**. One browser window opens; sign in with your Hull Microsoft account and it closes by itself. It uses its own profile, so your everyday browser is untouched. The session is saved for up to 14 days and refreshed silently where possible.
+
+## Things to ask
+
+- "What do I need to do this week?"
+- "Read my Algorithms coursework brief and rubric, and plan it."
+- "Download the files for that assignment into this folder."
+- "Which lecture explained Big O? Show me that part."
+- "Catch me up on the last three Programming lectures."
+- "Check my submitted work against the rubric and my feedback."
+- "Any messages or announcements about the deadline?"
+
+## Tools
+
+**Assignments**
+
+| Tool | What it does |
+|---|---|
+| `whats_due` | **Start here.** Everything unsubmitted across all courses, soonest first. About 120 tokens. |
+| `get_assignments` | Compact list for one course. |
+| `get_assignment` | Instructions, linked files and links, rubric, your submission, feedback. |
+| `download_assignment_files` | Every file in a brief, saved in one go. |
+| `get_grades` | Marks, teacher comments, grade weighting. |
+
+**Course content**
+
+| Tool | What it does |
+|---|---|
+| `list_courses` | Your current courses. |
+| `course_materials` | Module outline: slides, readings, pages. |
+| `search_materials` | Find an item by title across all courses. |
+| `read_file` | Text of PDF, Word, code and text files, including your own submissions. |
+| `read_page` | A course page and the files it links. |
+| `download_file` | Save any file; `extract: true` unpacks zips. |
+
+**Lectures (Panopto)**
+
+| Tool | What it does |
+|---|---|
+| `list_recordings` | A course's recordings with topic headings. |
+| `search_lectures` | Find which lectures cover a topic. |
+| `get_transcript` | Timestamped transcript, or only the passages matching a phrase. |
+| `get_summary` / `get_course_summaries` | AI summary for one lecture / the latest N. |
+
+**Communication**
+
+| Tool | What it does |
+|---|---|
+| `get_announcements` | Announcements and discussion topics. |
+| `get_discussion` | A topic with its replies. |
+| `get_messages` | Your Canvas inbox. Never marks anything read. |
+| `login` | Sign in. |
+
+It can't submit work, post or send messages. Only `login` and the two download tools change anything on your computer; the rest are marked read-only.
+
+## Configuration
+
+All optional environment variables:
 
 | Variable | Default | Purpose |
 |---|---|---|
 | `BROWSER_PATH` | auto-detected Brave, Chrome, Edge | Browser used for sign-in |
-| `HULL_PROFILE` | `~/.hull-mcp-profile` | Where the sign-in profile lives; delete it (plus `.cookies.json`) to sign out |
+| `HULL_PROFILE` | `~/.hull-mcp-profile` | Sign-in profile; delete it and its `.cookies.json` to sign out |
 | `CANVAS_URL` | `https://canvas.hull.ac.uk` | Canvas site |
 | `PANOPTO_URL` | `https://uoh.cloud.panopto.eu` | Panopto site |
 
 ## How it works, and limits
 
-- Canvas is read through its normal REST API; Panopto through the same JSON the web viewer uses (`GetSessions`, `DeliveryInfo`). No scraping of rendered pages.
-- Calls are plain HTTP with your saved cookies. The browser only starts to sign in or refresh an expired session.
-- Responses are cached briefly (a minute for assignments, ten for course structure), and long text is sliced with an `offset` to continue.
-- Built and tested against Hull's Canvas and Panopto. Other institutions need the `CANVAS_URL` / `PANOPTO_URL` variables and may need changes to the SSO click in `session.js` (it picks the `hull.ac.uk` Microsoft account).
-- Can't read PowerPoint files or images. Quizzes appear in `whats_due`, but individual quiz questions aren't exposed.
-- On Linux, `download_file` with `extract` needs `unzip`.
+- Canvas through its REST API; Panopto through the same data the web player uses. No scraping of rendered pages.
+- Plain HTTP with your saved cookies; the browser only starts to sign in or refresh.
+- Short caching, and long text comes in slices with an `offset`.
+- Built and tested for Hull, on Windows. Other universities need `CANVAS_URL` / `PANOPTO_URL` and a change to the account picker in `session.js`.
+- Can't read PowerPoint files or images, or see individual quiz questions.
+- On Linux, unzipping needs `unzip`.
 
 ## Privacy
 
-Cookies are stored unencrypted in `~/.hull-mcp-profile.cookies.json` (your home folder, never in the repo). Treat that file like a password.
+Cookies are stored **unencrypted** in `~/.hull-mcp-profile.cookies.json`, outside the repo. Treat that file like a password. Whatever the tools read (briefs, marks, messages) is sent to the AI model you use.
 
 ## Development
 
 ```sh
-npm install
+git clone https://github.com/foekey/hull-canvas-mcp && cd hull-canvas-mcp && npm install
 npm run login   # sign in once
-npm run smoke   # calls every tool against your real account
+npm run smoke   # calls the tools against your own account
 ```
 
-MIT licensed.
+To use a local clone, point your client at `node /full/path/to/index.js`. MIT licensed.

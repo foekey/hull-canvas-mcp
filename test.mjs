@@ -1,5 +1,8 @@
 // Smoke test against your own account: spawns the server over stdio, calls the tools, prints time + size.
 // Usage: node test.mjs [--login]   (set SERVER_CMD="npx" SERVER_ARGS="-y ." to test the packaged bin)
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -43,5 +46,35 @@ for (const course_id of courses) { // first course that has Panopto recordings
   const id = /\| ([0-9a-f-]{36}) \|/.exec(await call("list_recordings", { course_id, limit: 2 }, 200, true))?.[1];
   if (id) { await call("get_summary", { recording_id: id }, 300); break; }
 }
+// ---- search, transcript, messages, discussions, downloads ----
+await call("search_materials", { query: "week" }, 200);
+const lecture = /\| ([0-9a-f-]{36}) \|/.exec(await call("search_lectures", { query: "algorithm", limit: 3 }, 300))?.[1];
+if (lecture) {
+  const t = await call("get_transcript", { recording_id: lecture, max_chars: 300 }, 400);
+  if (t && !/^\[\d+:\d\d\] \S/.test(t) && !t.startsWith("This recording has no")) { failed++; console.log("FAIL: transcript is not in [m:ss] form"); }
+  await call("get_transcript", { recording_id: lecture, query: "the", max_chars: 200 }, 200);
+}
+const thread = /^(\d+) \|/m.exec(await call("get_messages", { limit: 3 }, 0))?.[1]; // 0: don't print message text
+if (thread) await call("get_messages", { conversation_id: +thread }, 0);
+for (const course_id of courses) {
+  const topic = /^(?:ann|disc) (\d+) /m.exec(await call("get_announcements", { course_id }, 0))?.[1];
+  if (topic) { await call("get_discussion", { course_id, topic_id: +topic }, 0); break; }
+}
+const dir = join(tmpdir(), "hull-smoke-" + Date.now());
+for (const course_id of courses) { // first assignment whose brief links files
+  const ids = [...(await call("get_assignments", { course_id, only_todo: false }, 0)).matchAll(/^(\d+) \|/gm)].map((m) => +m[1]).slice(0, 4);
+  let found = false;
+  for (const assignment_id of ids) {
+    const brief = await call("get_assignment", { course_id, assignment_id }, 0);
+    if (!/"files":\[/.test(brief)) continue;
+    await call("download_assignment_files", { course_id, assignment_id, dest_dir: dir }, 400);
+    const own = /"submitted_files":\["(\d+) /.exec(brief)?.[1];
+    if (own) await call("read_file", { course_id, file_id: +own, max_chars: 100 }, 0);
+    found = true;
+    break;
+  }
+  if (found) break;
+}
+rmSync(dir, { recursive: true, force: true });
 console.log(failed ? `\n${failed} FAILED` : "\nall ok");
 process.exit(failed ? 1 : 0);
