@@ -61,6 +61,24 @@ Cursor, VS Code, Antigravity, OpenCode, Windsurf, Zed, Gemini CLI, Cline and Jet
 
 Ask: **"log in to hull"**. One browser window opens; sign in with your Hull Microsoft account and it closes by itself. It uses its own profile, so your everyday browser is untouched. The session is saved for up to 14 days and refreshed silently where possible.
 
+## Updating
+
+`npx` keeps running the copy it downloaded first. To get the latest version, close your MCP clients, delete that cached copy, and reopen them.
+
+Windows (PowerShell):
+
+```powershell
+Get-ChildItem "$env:LOCALAPPDATA\npm-cache\_npx" -Directory | Where-Object { Test-Path "$($_.FullName)\node_modules\hull-canvas-mcp" } | Remove-Item -Recurse -Force
+```
+
+macOS / Linux:
+
+```sh
+for d in ~/.npm/_npx/*/; do [ -d "$d/node_modules/hull-canvas-mcp" ] && rm -rf "$d"; done
+```
+
+Your sign-in is kept. Local clones just need `git pull && npm install`.
+
 ## Things to ask
 
 - "What do I need to do this week?"
