@@ -57,7 +57,7 @@ On Windows use `command = "cmd"` and put `"/c", "npx",` at the start of `args`.
 
 Cursor, VS Code, Antigravity, OpenCode, Windsurf, Zed, Gemini CLI, Cline and JetBrains: see **[docs/OTHER-CLIENTS.md](docs/OTHER-CLIENTS.md)**.
 
-## Sign in (once)
+## Sign in 
 
 Ask: **"log in to hull"**. One browser window opens; sign in with your Hull Microsoft account and it closes by itself. It uses its own profile, so your everyday browser is untouched. The session is saved for up to 14 days and refreshed silently where possible.
 
