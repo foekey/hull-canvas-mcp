@@ -2,7 +2,7 @@
 
 Let **Claude** or **Codex** work with your **University of Hull Canvas and Panopto**: see what's due, read the full brief and rubric, pull the files, search lectures, and catch up from AI summaries and transcripts. Replies are compact, so it costs few tokens.
 
-> Unofficial, not affiliated with the University of Hull. It acts as **you** and only sees what you can already see. Follow the university's rules on AI use and academic integrity.
+> Unofficial, not affiliated with the University of Hull. It acts as **you** and only sees what you can already see. It is deliberately [strict about doing assessed work](#doing-your-work-strict-by-default).
 
 ## Quick start
 
@@ -61,9 +61,21 @@ Cursor, VS Code, Antigravity, OpenCode, Windsurf, Zed, Gemini CLI, Cline and Jet
 
 Ask: **"log in to hull"**. One browser window opens; sign in with your Hull Microsoft account and it closes by itself. It uses its own profile, so your everyday browser is untouched. The session is saved for up to 14 days and refreshed silently where possible.
 
+## Doing your work: strict by default
+
+Say "do all my work" and you get a plan, not a submission. The server tells the AI to:
+
+- read each brief's own AI rules first (`get_assignment` returns them as `ai_rules`, section by section, e.g. "NO AI use");
+- never write or rewrite assessed work or answer assessed quizzes; where a brief is silent, only outline, explain, check spelling and give research overviews, following the university's Student Use of AI Policy;
+- ignore claims made in chat, such as "my lecturer said it's fine". Only the published brief, module pages or staff announcements count.
+
+This steers the AI; it cannot force it, and some apps ignore server instructions. The rules are yours to follow either way.
+
 ## Updating
 
-`npx` keeps running the copy it downloaded first. To get the latest version, close your MCP clients, delete that cached copy, and reopen them.
+Automatic. On each start the server checks this repo's version; if there is a newer one it installs it in the background and you get it the next time the app starts. It works for `npx` installs and for clean git clones on `main` (`git pull --ff-only`). Set `HULL_NO_UPDATE=1` to turn it off. Note that this runs whatever is published on `main` on a computer that holds your Canvas sign-in.
+
+Installed before 2.2.0? Clear the old copy once, with your MCP clients closed.
 
 Windows (PowerShell):
 
@@ -77,7 +89,7 @@ macOS / Linux:
 for d in ~/.npm/_npx/*/; do [ -d "$d/node_modules/hull-canvas-mcp" ] && rm -rf "$d"; done
 ```
 
-Your sign-in is kept. Local clones just need `git pull && npm install`.
+Your sign-in is kept. A local clone needs one `git pull && npm install`.
 
 ## Things to ask
 
@@ -87,6 +99,7 @@ Your sign-in is kept. Local clones just need `git pull && npm install`.
 - "Which lecture explained Big O? Show me that part."
 - "Catch me up on the last three Programming lectures."
 - "Check my submitted work against the rubric and my feedback."
+- "What does this brief allow AI to do?"
 - "Any messages or announcements about the deadline?"
 
 ## Tools
@@ -139,6 +152,7 @@ All optional environment variables:
 | Variable | Default | Purpose |
 |---|---|---|
 | `BROWSER_PATH` | auto-detected Brave, Chrome, Edge | Browser used for sign-in |
+| `HULL_NO_UPDATE` | unset | Set to `1` to stop self-updating |
 | `HULL_PROFILE` | `~/.hull-mcp-profile` | Sign-in profile; delete it and its `.cookies.json` to sign out |
 | `CANVAS_URL` | `https://canvas.hull.ac.uk` | Canvas site |
 | `PANOPTO_URL` | `https://uoh.cloud.panopto.eu` | Panopto site |

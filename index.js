@@ -10,6 +10,8 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { canvas, download, login, panopto, PAN } from "./session.js";
+import { aiRules, POLICY } from "./rules.js";
+import { autoUpdate } from "./update.js";
 
 // ---- output helpers: every byte here is tokens, so keep it terse -------------------------------
 const reply = (v) => ({ content: [{ type: "text", text: typeof v === "string" ? v : JSON.stringify(v, (k, x) => (x == null || x === "" || x === false || (Array.isArray(x) && !x.length) ? undefined : x)) }] });
@@ -30,7 +32,8 @@ const slice = (text, offset = 0, max = 6000) => {
 };
 const LIM = { offset: z.number().default(0), max_chars: z.number().default(6000) };
 
-const server = new McpServer({ name: "hull", version: "2.1.0" });
+const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
+const server = new McpServer({ name: "hull", version }, { instructions: POLICY });
 // Annotations let IDEs auto-approve the read-only tools and still prompt for the ones that open a window or write files.
 const READ = { readOnlyHint: true, openWorldHint: true }, WRITES = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
 const tool = (name, description, inputSchema, fn, annotations = READ) =>
@@ -52,7 +55,7 @@ tool("list_courses", "Active Canvas courses: id | name | term. Current terms onl
 
 tool(
   "whats_due",
-  "START HERE for 'what do I need to do': every unsubmitted assignment/quiz/discussion across all courses, soonest first (overdue from the last 14 days included). One cheap call. Lines: due | course | title | points | flags | course_id/assignment_id.",
+  "START HERE for 'what do I need to do': every unsubmitted assignment/quiz/discussion across all courses, soonest first (overdue from the last 14 days included). One cheap call. Listing work is not permission to write it: check get_assignment ai_rules first. Lines: due | course | title | points | flags | course_id/assignment_id.",
   { days_ahead: z.number().default(21) },
   async ({ days_ahead }) => {
     const iso = (ms) => new Date(Date.now() + ms).toISOString().slice(0, 10);
@@ -92,7 +95,7 @@ const fileMeta = async (course, id) => {
 
 tool(
   "get_assignment",
-  "Everything needed to DO an assignment: instructions, files linked in the brief (read them with read_file), external links, rubric with level descriptors, submission state and any feedback.",
+  "Everything needed to DO an assignment: instructions, files linked in the brief (read them with read_file), external links, rubric with level descriptors, submission state, any feedback, and ai_rules (what AI may do: binding, read before helping).",
   { course_id: z.number(), assignment_id: z.number(), rubric: z.enum(["brief", "full"]).default("brief").describe("full = every grade band's descriptor (long)"), ...LIM },
   async ({ course_id, assignment_id, rubric, offset, max_chars }) => {
     const [a, s, course] = await Promise.all([
@@ -107,6 +110,7 @@ tool(
       .map((m) => [m[1], { t: strip(m[2]).slice(0, 80), url: m[1] }])).values()].slice(0, 12);
     const ra = s.rubric_assessment || {};
     return {
+      ai_rules: aiRules(strip(html), a.submission_types?.includes("online_quiz")),
       name: a.name, course: short(course), due: day(a.due_at), closes: day(a.lock_at), opens: a.unlock_at && day(a.unlock_at),
       points: a.points_possible, submit_as: a.submission_types?.join(","), allowed_ext: a.allowed_extensions, attempts: a.allowed_attempts > 0 ? a.allowed_attempts : undefined,
       group_assignment: a.group_category_id ? true : undefined, peer_reviews: a.peer_reviews,
@@ -406,3 +410,4 @@ tool(
 );
 
 await server.connect(new StdioServerTransport());
+autoUpdate(); // not awaited: never delays startup

@@ -1,6 +1,6 @@
 {
   "name": "hull-canvas-mcp",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "MCP server for University of Hull Canvas and Panopto: assignments, briefs, rubrics, files and AI lecture summaries, built to be cheap on tokens.",
   "type": "module",
   "bin": {
@@ -9,6 +9,8 @@
   "files": [
     "index.js",
     "session.js",
+    "rules.js",
+    "update.js",
     "README.md",
     "LICENSE"
   ],
