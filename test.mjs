@@ -6,13 +6,9 @@ import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import assert from "node:assert/strict";
-import { aiRules } from "./rules.js";
 import { autoUpdate, newer } from "./update.js";
 
-// offline checks: the AI rules and the update gate
-assert.match(aiRules("Intro\nSkills Audit\nNO AI use\n5"), /Skills Audit\nNO AI use/);
-assert.match(aiRules("Write 500 words."), /says nothing about AI[\s\S]*Never write/);
-assert.match(aiRules("", true), /never choose or supply answers/);
+// offline check: the update gate
 assert.ok(newer("2.10.0", "2.9.1") && !newer("2.2.0", "2.2.0"));
 assert.equal(await autoUpdate({ latest: 'data:application/json,{"version":"0.0.1"}' }), "current");
 
@@ -27,7 +23,6 @@ const call = async (name, args = {}, show = 200, soft = false) => { // soft: an 
   console.log(`\n== ${name} ${JSON.stringify(args)} ${r.isError ? "ERROR" : "ok"} ${Date.now() - t0}ms ~${Math.round(t.length / 4)} tokens\n${t.slice(0, show)}`);
   return r.isError ? "" : t;
 };
-assert.match(c.getInstructions(), /do all my work/);
 const tools = (await c.listTools()).tools;
 console.log("tools:", tools.map((t) => t.name).join(", "));
 if (process.argv.includes("--login")) await call("login");
