@@ -35,7 +35,7 @@ async function getApi() {
   });
   return api;
 }
-const resetApi = async () => { await api?.dispose(); api = null; };
+export const resetApi = async () => { await api?.dispose(); api = null; };
 
 function launch(headless) {
   if (!BRAVE) throw new Error("No Brave/Chrome/Edge found. Set BROWSER_PATH to its executable.");

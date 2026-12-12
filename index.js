@@ -6,10 +6,11 @@ import { extractText, getDocumentProxy } from "unpdf";
 import mammoth from "mammoth";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { canvas, download, login, panopto, PAN } from "./session.js";
+import { canvas, download, login, panopto, resetApi, PAN } from "./session.js";
+import { uninstall, FOLDERS } from "./uninstall.js";
 import { autoUpdate } from "./update.js";
 
 // ---- output helpers: every byte here is tokens, so keep it terse -------------------------------
@@ -48,6 +49,16 @@ const done = (s) => ["submitted", "graded", "pending_review"].includes(s);
 
 // ---- sign-in / overview ------------------------------------------------------------------------
 tool("login", "Open a browser window to sign in to Hull Canvas + Panopto. Only needed the first time or if a tool says the session expired.", {}, login, WRITES);
+tool(
+  "uninstall",
+  "Remove this server's saved sign-in, profile and cache from this computer. Only when the user asks to uninstall. Without confirm it just lists what would go; show the user that list and get a yes before confirm=true.",
+  { confirm: z.boolean().default(false) },
+  async ({ confirm }) => {
+    if (confirm) await resetApi(); // drop the cookies held in memory too
+    return uninstall({ confirm });
+  },
+  { readOnlyHint: false, destructiveHint: true, openWorldHint: false },
+);
 
 tool("list_courses", "Active Canvas courses: id | name | term. Current terms only unless all=true.", { all: z.boolean().default(false) }, async ({ all }) =>
   lines((await courses()).filter((c) => all || !c.term?.end_at || new Date(c.term.end_at) > new Date()).map((c) => `${c.id} | ${c.name} | ${c.term?.name}`)));
@@ -307,7 +318,6 @@ const msDate = (s) => new Date(+/\d+/.exec(s)[0]).toISOString().slice(0, 10);
 
 // Panopto folders are named "<term> - <canvas course name>"; match on the name or its (module code).
 // The folder list is slow to build (~6s) but stable, so it is kept on disk and rebuilt only on a miss.
-const FOLDERS = join(tmpdir(), "hull-mcp-folders.json");
 let folders, refreshedAt = 0;
 async function loadFolders(refresh) {
   if (!refresh && !folders) { try { folders = new Map(JSON.parse(readFileSync(FOLDERS, "utf8"))); } catch { /* none yet */ } }

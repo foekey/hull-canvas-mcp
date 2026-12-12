@@ -81,6 +81,10 @@ for d in ~/.npm/_npx/*/; do [ -d "$d/node_modules/hull-canvas-mcp" ] && rm -rf "
 
 Your sign-in is kept. A local clone needs one `git pull && npm install`.
 
+## Uninstalling
+
+Ask: **"uninstall hull"**. It lists what it will delete, then deletes it once you agree: the saved sign-in cookies, the sign-in profile, its cache and, for `npx` installs, the downloaded copy. Downloaded coursework in `Downloads/Hull` is kept, as is a local clone. Then remove `hull` from your app's MCP settings, or it installs again on the next start.
+
 ## Things to ask
 
 - "What do I need to do this week?"
@@ -131,8 +135,9 @@ Your sign-in is kept. A local clone needs one `git pull && npm install`.
 | `get_discussion` | A topic with its replies. |
 | `get_messages` | Your Canvas inbox. Never marks anything read. |
 | `login` | Sign in. |
+| `uninstall` | Remove the saved sign-in, profile and cache. |
 
-It can't submit work, post or send messages. Only `login` and the two download tools change anything on your computer; the rest are marked read-only.
+It can't submit work, post or send messages. Only `login`, `uninstall` and the two download tools change anything on your computer; the rest are marked read-only.
 
 ## Configuration
 
